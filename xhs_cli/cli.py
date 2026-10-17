@@ -577,8 +577,16 @@ def _ocr_image_bytes(images: list[bytes]) -> str | None:
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
 @click.option("--ocr/--no-ocr", default=True,
               help="Auto-OCR image notes (text baked into carousel images)")
-def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool):
+@click.option("--video", "want_video", is_flag=True,
+              help="Video notes: download the mp4 and extract its audio (.m4a)")
+@click.option("--asr", is_flag=True,
+              help="Video notes: also transcribe the audio (implies --video)")
+@click.option("--media-dir", default=None,
+              help="Where --video/--asr save files (default $XHS_MEDIA_DIR or ~/.xhs-cli/media)")
+def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool,
+         want_video: bool, asr: bool, media_dir: str | None):
     """Get note detail by ID, full URL, or xhslink share link."""
+    media_exit = 0
     import re as _re
     import urllib.parse as _up
     # An xhslink.com/o/... short link must be resolved IN THE BROWSER (mints a fresh,
@@ -657,8 +665,13 @@ def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool
             if comments:
                 output["comments"] = client.get_note_comments(note_id, xsec_token)
 
+            if want_video or asr:
+                media_exit = _read_media(output, note_id, asr, media_dir)
+
             if as_json:
                 click.echo(json.dumps(output, indent=2, ensure_ascii=False))
+                if media_exit:
+                    sys.exit(media_exit)
                 return
 
             note_data = output["note"]
@@ -701,6 +714,17 @@ def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool
             elif is_image_note:
                 console.print(f"[dim]📷 image note · {len(imgs)} images — text is in the images "
                               "(rerun without --no-ocr to extract).[/dim]")
+            media = output.get("media") or {}
+            if media.get("video"):
+                audio = (media.get("audio") or {}).get("path", "—")
+                console.print(f"[dim]🎬 video → {media['video']['path']} · audio → "
+                              f"{audio}[/dim]")
+            if media.get("transcript"):
+                console.print(f"\n[bold]Transcript[/bold] [dim]({media['transcript']['model']}, "
+                              f"saved {media['transcript']['path']})[/dim]")
+                console.print(media["transcript"]["text"])
+            elif note_data.get("type") == "video" and not media:
+                console.print("[dim]🎬 video note — rerun with --asr to transcribe it.[/dim]")
             console.print(
                 f"\n❤️  {interact.get('likedCount', interact.get('liked_count', 0))}  "
                 f"⭐ {interact.get('collectedCount', interact.get('collected_count', 0))}  "
@@ -722,6 +746,8 @@ def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool
                         f"{c.get('content', '')}"
                     )
 
+    except SystemExit:
+        raise
     except Exception as e:
         err_console.print(f"[red]❌ Failed to get note: {e}[/red]")
         if isinstance(e, LoginError) and not xsec_token:
@@ -733,6 +759,30 @@ def read(note_id: str, xsec_token: str, comments: bool, as_json: bool, ocr: bool
                 "URL including xsec_token=… exactly as shared.[/yellow]")
             sys.exit(3)
         sys.exit(1)
+    if media_exit:
+        sys.exit(media_exit)
+
+
+def _read_media(output: dict, note_id: str, asr: bool, media_dir: str | None) -> int:
+    """Run the --video/--asr step into ``output["media"]``. Returns the exit code
+    (0 ok, 1 a step failed, 2 a prerequisite is missing); never raises, so the note
+    itself is still printed when the media step fails."""
+    from .media import media_dir as _media_dir
+    from .media import process_video
+
+    note = output["note"]
+    video = note.get("video") or {}
+    if note.get("type") != "video" or not video:
+        err_console.print("[yellow]⚠️  --video/--asr: this is not a video note; "
+                          "nothing to download.[/yellow]")
+        output["media"] = {"error": "not a video note", "code": 2}
+        return 2
+    err_console.print(f"[dim]🎬 downloading video{' + transcribing' if asr else ''}…[/dim]")
+    media = process_video(note_id, video, _media_dir(media_dir), asr)
+    output["media"] = media
+    if media.get("error"):
+        err_console.print(f"[red]❌ ERROR: {media['error']}[/red]")
+    return int(media.get("code") or 0)
 
 
 # ===== User =====

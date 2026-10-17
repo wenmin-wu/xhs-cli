@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added (0.1.7, 2026-10-17)
+
+- **`read --video` / `read --asr`: download a video note, extract its audio,
+  transcribe it.** The `<video>` element only carries a `blob:` src (MSE), so
+  `note.video.url` used to be unfetchable. It is now the real CDN stream, read
+  from the note's page state (`noteDetailMap[id].note.video.media.stream`), with
+  every stream listed under `video.streams` (best first) and the player's own
+  video responses as a fallback. `--video` saves `<id>.mp4` + `<id>.m4a` (audio
+  stream-copied with ffmpeg); `--asr` also POSTs the audio to an
+  OpenAI-compatible `/v1/audio/transcriptions` (default the local-asr server on
+  127.0.0.1:8370) and saves `<id>.txt`. Files go to `--media-dir`, else
+  `$XHS_MEDIA_DIR`, else `~/.xhs-cli/media/<id>/`. A failed media step keeps the
+  earlier files, still prints the note, and exits 1 (step failed) or 2
+  (prerequisite missing: not a video note, no ffmpeg, no ASR key, endpoint down).
+
 ### Fixed (0.1.6, 2026-10-07)
 
 - **`read`: a missing `xsec_token` is named as the cause.** A bare id or a

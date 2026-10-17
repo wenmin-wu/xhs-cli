@@ -58,6 +58,8 @@ xhs read <note_id>
 xhs read <note_id> --comments  # Include comments
 xhs read <note_id> --xsec-token <token>  # Manual token
 xhs read <note_id> --json
+xhs read <note_id> --video            # Video note: save mp4 + m4a
+xhs read <note_id> --asr --json       # ...and transcribe (local-asr; XHS_ASR_URL/XHS_ASR_KEY)
 ```
 
 ### User

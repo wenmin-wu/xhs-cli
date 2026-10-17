@@ -118,6 +118,43 @@ def _xhs_host() -> str:
     return "www.xiaohongshu.com"
 
 
+def _https(url: str) -> str:
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
+
+
+def pack_video(element_src: str, streams: list[dict], seen: list[str]) -> dict:
+    """Build the note's ``video`` dict.
+
+    ``url`` is a downloadable CDN URL when one is known (the best stream from page
+    state, else the first video response the player fetched), otherwise the element's
+    ``blob:`` src as before. ``streams`` lists every stream, best first: ``h264`` /
+    ``EF4``-style codecs carry no ranking of their own, so we rank by pixel count and
+    then by size. The CDN serves the same path over https, so http URLs are upgraded.
+    """
+    ranked = sorted(
+        (dict(st, url=_https(st["url"]),
+              backupUrls=[_https(u) for u in st.get("backupUrls") or []])
+         for st in streams if st.get("url")),
+        key=lambda st: (st.get("width", 0) * st.get("height", 0), st.get("size", 0)),
+        reverse=True,
+    )
+    fetched = [u for u in seen if not u.startswith("blob:")]
+    if ranked:
+        url = ranked[0]["url"]
+    elif fetched:
+        url = fetched[0]
+    else:
+        url = element_src
+    out = {"url": url, "streams": ranked}
+    if element_src and element_src != url:
+        out["elementSrc"] = element_src
+    if fetched:
+        out["fetchedUrls"] = fetched
+    if ranked and ranked[0].get("durationMs"):
+        out["duration"] = round(ranked[0]["durationMs"] / 1000, 1)
+    return out
+
+
 def _chinese_unit_to_number(text: str) -> int:
     """Convert a count string like '1.2万' / '3,456' / '赞' into an int.
 
@@ -688,6 +725,20 @@ class XhsClient:
             self._human_browse()
             self._wait_for_selector(".note-container", desc="note container")
 
+        # Fallback for video notes: remember every video response the player fetches,
+        # in case the page state carries no stream list (see _VIDEO_STREAMS_JS).
+        seen_video: list[str] = []
+
+        def _on_response(resp) -> None:
+            try:
+                if "video/" in (resp.headers.get("content-type") or ""):
+                    if resp.url not in seen_video:
+                        seen_video.append(resp.url)
+            except Exception:  # noqa: BLE001 — a listener must never break the read
+                pass
+
+        self._page.on("response", _on_response)
+
         # Prefer the domain THIS session is actually logged in on (rednote.com for intl)
         # when we have the full share URL — that's where the note renders without a wall.
         host = self._logged_in_host() if resolved_url else _xhs_host()
@@ -708,6 +759,18 @@ class XhsClient:
         raw = self._page.evaluate(_NOTE_DETAIL_JS)
         if not raw:
             raise DataFetchError(f"Failed to extract note detail for {note_id}")
+        video = {}
+        if raw.get("videos"):
+            try:
+                streams = self._page.evaluate(_VIDEO_STREAMS_JS, note_id) or []
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("video stream state unreadable for %s: %s", note_id, exc)
+                streams = []
+            video = pack_video(raw["videos"][0], streams, seen_video)
+        try:
+            self._page.remove_listener("response", _on_response)
+        except Exception:  # noqa: BLE001
+            pass
 
         likes = _chinese_unit_to_number(raw.get("likes", ""))
         collects = _chinese_unit_to_number(raw.get("collects", ""))
@@ -722,7 +785,7 @@ class XhsClient:
             "ip_location": raw.get("ipLocation", "") or "",
             "tagList": [{"name": t} for t in (raw.get("tags") or [])],
             "imageList": [{"urlDefault": u} for u in (raw.get("imgs") or [])],
-            "video": {"url": (raw.get("videos") or [""])[0]} if raw.get("videos") else {},
+            "video": video,
             "user": {"nickname": raw.get("author", "") or ""},
             "interactInfo": {
                 "likedCount": likes,
@@ -1798,6 +1861,39 @@ _NOTE_DETAIL_JS = r"""() => {
         imgs, videos, ipLocation,
         type: videos.length ? 'video' : 'normal',
     };
+}"""
+
+# Video notes: the <video> element only carries a ``blob:`` URL (MSE), which nothing
+# outside the page can fetch. The real CDN streams are still in the note's state
+# (``note.noteDetailMap[id].note.video.media.stream.<codec>[]``, 2026-10-17 on
+# rednote.com). Returns one entry per stream, best first is decided in Python.
+_VIDEO_STREAMS_JS = r"""(noteId) => {
+    const s = window.__INITIAL_STATE__;
+    if (!s || !s.note) return [];
+    const m = s.note.noteDetailMap;
+    const map = (m && (m._value || m._rawValue)) || m || {};
+    const entry = map[noteId] || {};
+    const note = entry.note || {};
+    const video = note.video || {};
+    const stream = (video.media && video.media.stream) || {};
+    const out = [];
+    for (const codec of Object.keys(stream)) {
+        for (const st of (stream[codec] || [])) {
+            if (!st || !st.masterUrl) continue;
+            out.push({
+                url: st.masterUrl,
+                backupUrls: st.backupUrls || [],
+                codec: st.videoCodec || codec,
+                format: st.format || '',
+                width: st.width || 0,
+                height: st.height || 0,
+                size: st.size || 0,
+                durationMs: st.duration || 0,
+                audioCodec: st.audioCodec || '',
+            });
+        }
+    }
+    return out;
 }"""
 
 # Scrape note cards from a feed/search/profile grid into the CLI's item shape.

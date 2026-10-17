@@ -137,6 +137,10 @@ xhs read <note_id> --comments
 
 # 手动指定 xsec_token
 xhs read <note_id> --xsec-token <token>
+
+# 视频笔记:下载视频 + 抽音频;--asr 再转写成文字(默认本机 local-asr)
+xhs read <note_id> --video
+xhs read <note_id> --asr --media-dir ~/hdata2/xhs-media
 ```
 
 ### 用户

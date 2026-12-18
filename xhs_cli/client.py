@@ -259,6 +259,8 @@ class XhsClient:
             return ""
         patterns = [
             r"/explore/([a-zA-Z0-9]+)",
+            # 2026-12 起 rednote 的卡片链接是 /user/profile/<uid>/<note_id>(主页)或 /search_result/<note_id>
+            r"/(?:search_result|user/profile/[0-9a-zA-Z]+)/([0-9a-f]{24})",
             r"[?&](?:note_id|noteId|id)=([a-zA-Z0-9]+)",
             r"/notes?/([a-zA-Z0-9]+)",
         ]
@@ -1931,11 +1933,12 @@ _NOTE_CARDS_JS = r"""() => {
     cards.forEach((card) => {
         const txt = (el) => (el && el.textContent ? el.textContent.trim() : '');
         const link =
+            card.querySelector('a[href*="xsec_token="]') ||
             card.querySelector('a.cover.mask.ld') ||
             card.querySelector('a[href*="/explore/"]') ||
             card.querySelector('a');
         const href = (link && (link.getAttribute('href') || link.href)) || '';
-        const idm = href.match(/\/(?:explore|search_result)\/([a-zA-Z0-9]+)/) ||
+        const idm = href.match(/\/(?:explore|search_result|user\/profile\/[0-9a-zA-Z]+)\/([0-9a-f]{24})/) ||
                     href.match(/\/explore\/([a-zA-Z0-9]+)/);
         const noteId = idm ? idm[1] : '';
         if (!noteId || seen.has(noteId)) return;
@@ -1982,11 +1985,12 @@ _FAVORITES_JS = r"""() => {
     cards.forEach((card) => {
         const txt = (el) => (el && el.textContent ? el.textContent.trim() : '');
         const link =
+            card.querySelector('a[href*="xsec_token="]') ||
             card.querySelector('a.cover.mask.ld') ||
             card.querySelector('a[href*="/explore/"]') ||
             card.querySelector('a');
         const href = (link && (link.getAttribute('href') || link.href)) || '';
-        const idm = href.match(/\/explore\/([a-zA-Z0-9]+)/);
+        const idm = href.match(/\/(?:explore|search_result|user\/profile\/[0-9a-zA-Z]+)\/([0-9a-f]{24})/);
         const noteId = idm ? idm[1] : '';
         if (!noteId || seen.has(noteId)) return;
         seen.add(noteId);

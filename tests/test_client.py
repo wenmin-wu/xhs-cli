@@ -221,3 +221,13 @@ class TestGotoSelfHeal:
         client = self._client(monkeypatch, [""])
         client._goto("https://x/explore/4")
         assert client._page.goto_calls == 1
+
+
+def test_extract_note_id_from_rednote_profile_and_search_hrefs():
+    """2026-12 起 rednote 卡片链接是 /user/profile/<uid>/<note_id> 与 /search_result/<note_id>(user-posts 因此返回 [])。"""
+    from xhs_cli.client import XhsClient
+    f = XhsClient._extract_note_id_from_url
+    assert f("/user/profile/697711020000000021009e62/6b23d7a40000000026010563?xsec_token=AB1&xsec_source=pc_user") == "6b23d7a40000000026010563"
+    assert f("/search_result/6b241e340000000025038c2b?xsec_token=AB") == "6b241e340000000025038c2b"
+    assert f("/explore/6b241e340000000025038c2b") == "6b241e340000000025038c2b"
+    assert f("/user/profile/697711020000000021009e62?channel_type=web_user_page") == ""

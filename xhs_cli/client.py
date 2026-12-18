@@ -22,6 +22,27 @@ import time
 
 from .exceptions import DataFetchError, LoginError
 
+
+def _register_tab(cdp_url, context, page):
+    """把我们在用户 chrome-dev 里开的标签登记到 stocks 的 cdp_tabs(2026-12-18):进程被杀时标签会留下,
+    stocks 的巡检按「登记过且主人死了」把它关掉;用户自己开的小红书标签没登记，永不动。
+    stocks 仓库不在 / 任何一步失败 ⇒ 不登记，行为与以前相同。XHS_TAB_REGISTRY=0 关掉。"""
+    if os.environ.get("XHS_TAB_REGISTRY", "1") == "0":
+        return None
+    try:
+        import sys
+        src = os.path.expanduser(os.environ.get("STOCKS_SRC", "~/workspace/Github/stocks/src"))
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from stocks.infra import cdp_tabs
+        sess = context.new_cdp_session(page)
+        tid = sess.send("Target.getTargetInfo")["targetInfo"]["targetId"]
+        sess.detach()
+        return cdp_tabs.ManagedTab.attach(cdp_url, "xhs", tid)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("cdp_tabs registration skipped: %s", e)
+        return None
+
 logger = logging.getLogger(__name__)
 
 # Persistent browser profile dir — a fixed user-data-dir gives a stable
@@ -296,6 +317,7 @@ class XhsClient:
                 self._context = (self._browser.contexts[0] if self._browser.contexts
                                  else self._browser.new_context())
                 self._page = self._context.new_page()
+                self._tab = _register_tab(cdp_url, self._context, self._page)
                 logger.info("Connected to chrome-dev via CDP %s — using its logged-in "
                             "session; solve any verification in that window.", cdp_url)
                 return
@@ -370,6 +392,11 @@ class XhsClient:
             try:
                 if self._page:
                     self._page.close()
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_tab", None):
+                    self._tab.close()      # 删登记(标签已由 page.close 关掉;重复关无害)
             except Exception:
                 pass
             try:

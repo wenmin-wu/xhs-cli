@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixed (2026-12-25)
+
+- **`read`: a video note whose page shows no player is read as a video.** The stream
+  list in the page state was only asked for when the page had a `<video src>`. A note
+  whose only stream is `EF4` renders none in this Chrome, so it came back as
+  `type: normal`, no pictures, `video: {}` (three notes of one author, 2026-12-21 to
+  12-24). The state is now asked in every case.
+
 ### Added (0.1.7, 2026-10-17)
 
 - **`read --video` / `read --asr`: download a video note, extract its audio,

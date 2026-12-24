@@ -231,3 +231,47 @@ def test_extract_note_id_from_rednote_profile_and_search_hrefs():
     assert f("/search_result/6b241e340000000025038c2b?xsec_token=AB") == "6b241e340000000025038c2b"
     assert f("/explore/6b241e340000000025038c2b") == "6b241e340000000025038c2b"
     assert f("/user/profile/697711020000000021009e62?channel_type=web_user_page") == ""
+
+
+class _StatePage:
+    """Answers the script that reads the note's streams from the page state."""
+
+    def __init__(self, streams):
+        self.streams, self.asked = streams, []
+
+    def evaluate(self, script, *args):
+        self.asked.append((script, args))
+        if isinstance(self.streams, Exception):
+            raise self.streams
+        return self.streams
+
+
+# The shape of note 6b2a75d0… on 2026-12-22: `h264` empty, one stream under the key EF4.
+EF4 = {"url": "http://sns-video/stream/1/114/ef4.mp4", "backupUrls": [], "codec": "EF4", "format": "mp4",
+       "width": 720, "height": 1280, "size": 9, "durationMs": 61000, "audioCodec": "aac"}
+
+
+def _reader(streams):
+    client = XhsClient.__new__(XhsClient)
+    client._page = _StatePage(streams)
+    return client
+
+
+def test_a_video_without_a_player_is_read_from_the_page_state():
+    client = _reader([EF4])
+    video = client._note_video([], "n1", [])
+    assert video["url"] == "https://sns-video/stream/1/114/ef4.mp4" and video["duration"] == 61.0
+    assert "elementSrc" not in video
+    script, args = client._page.asked[0]
+    assert args == ("n1",) and "noteDetailMap" in script and "Object.keys(stream)" in script      # every codec key, not h264 alone
+
+
+def test_a_note_without_a_video_stays_one():
+    assert _reader([])._note_video([], "n1", []) == {}
+    assert _reader(None)._note_video([], "n1", []) == {}
+    assert _reader(RuntimeError("page gone"))._note_video([], "n1", []) == {}
+
+
+def test_a_player_whose_streams_cannot_be_read_still_gives_what_it_fetched():
+    video = _reader(RuntimeError("page gone"))._note_video(["blob:x"], "n1", ["https://cdn/fetched.mp4"])
+    assert video["url"] == "https://cdn/fetched.mp4" and video["elementSrc"] == "blob:x"

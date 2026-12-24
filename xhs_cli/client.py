@@ -708,6 +708,22 @@ class XhsClient:
         logger.info("Harvested fresh xsec_token from landed page (%d chars)", len(tok))
         return tok
 
+    def _note_video(self, players: list[str], note_id: str, fetched: list[str]) -> dict:
+        """The note's ``video``, or ``{}`` for a note without one.
+
+        Asks the page state also when the page shows no ``<video src>``: a note whose only
+        stream is ``EF4`` renders no player in this Chrome, and read as a text note without
+        pictures, ``video: {}`` (three notes of one author, 2026-12-21 to 12-24).
+        """
+        try:
+            streams = self._page.evaluate(_VIDEO_STREAMS_JS, note_id) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("video stream state unreadable for %s: %s", note_id, exc)
+            streams = []
+        if not players and not streams:
+            return {}
+        return pack_video(players[0] if players else "", streams, fetched)
+
     def get_note_detail(self, note_id: str, xsec_token: str = "",
                         xsec_source: str = "pc_feed", resolved_url: str = "") -> dict:
         """Get note detail by navigating to the explore page and scraping DOM.
@@ -788,14 +804,7 @@ class XhsClient:
         raw = self._page.evaluate(_NOTE_DETAIL_JS)
         if not raw:
             raise DataFetchError(f"Failed to extract note detail for {note_id}")
-        video = {}
-        if raw.get("videos"):
-            try:
-                streams = self._page.evaluate(_VIDEO_STREAMS_JS, note_id) or []
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("video stream state unreadable for %s: %s", note_id, exc)
-                streams = []
-            video = pack_video(raw["videos"][0], streams, seen_video)
+        video = self._note_video(raw.get("videos") or [], note_id, seen_video)
         try:
             self._page.remove_listener("response", _on_response)
         except Exception:  # noqa: BLE001
@@ -809,7 +818,7 @@ class XhsClient:
             "noteId": note_id,
             "title": raw.get("title", "") or "",
             "desc": raw.get("content", "") or "",
-            "type": raw.get("type", "") or "",
+            "type": "video" if video else raw.get("type", "") or "",
             "ipLocation": raw.get("ipLocation", "") or "",
             "ip_location": raw.get("ipLocation", "") or "",
             "tagList": [{"name": t} for t in (raw.get("tags") or [])],
